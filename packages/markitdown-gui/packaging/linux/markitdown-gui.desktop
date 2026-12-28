@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MarkItDown GUI
+Comment=Convert documents to Markdown (batch)
+Exec=MarkItDownGUI
+Icon=markitdown-gui
+Categories=Office;Utility;
+Terminal=false

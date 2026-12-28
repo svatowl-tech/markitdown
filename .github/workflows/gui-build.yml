@@ -1,0 +1,148 @@
+name: gui-build
+
+on:
+  push:
+    branches: [feat/gui, main]
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "packages/markitdown-gui/**"
+      - ".github/workflows/gui-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+  PKG: packages/markitdown-gui
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: pip install "./packages/markitdown[pdf,docx,pptx,xlsx,xls,outlook,audio-transcription]" ./packages/markitdown-gui pytest
+      - name: Run tests
+        run: pytest "$PKG/tests" -q
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: ubuntu-22.04
+            platform: linux
+          - os: macos-14
+            platform: macos
+          - os: macos-15-intel
+            platform: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Resolve version
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="0.1.0-dev"; fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Install tk (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tk
+
+      - name: Install packages
+        run: pip install "./packages/markitdown[pdf,docx,pptx,xlsx,xls,outlook,audio-transcription]" "./packages/markitdown-gui[build]"
+
+      - name: Build icon (macOS)
+        if: runner.os == 'macOS'
+        working-directory: ${{ env.PKG }}
+        run: |
+          mkdir -p icon.iconset
+          for s in 16 32 128 256 512; do
+            sips -z $s $s packaging/icon.png --out icon.iconset/icon_${s}x${s}.png >/dev/null
+            sips -z $((s*2)) $((s*2)) packaging/icon.png --out icon.iconset/icon_${s}x${s}@2x.png >/dev/null
+          done
+          iconutil -c icns icon.iconset -o packaging/icon.icns
+
+      - name: PyInstaller (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ${{ env.PKG }}
+        run: pyinstaller --noconfirm --windowed --name MarkItDownGUI --icon packaging/icon.ico --collect-all markitdown --collect-all magika --collect-all onnxruntime --copy-metadata markitdown --copy-metadata magika packaging/launcher.py
+
+      - name: PyInstaller (Linux)
+        if: runner.os == 'Linux'
+        working-directory: ${{ env.PKG }}
+        run: pyinstaller --noconfirm --windowed --name MarkItDownGUI --collect-all markitdown --collect-all magika --collect-all onnxruntime --copy-metadata markitdown --copy-metadata magika packaging/launcher.py
+
+      - name: PyInstaller (macOS)
+        if: runner.os == 'macOS'
+        working-directory: ${{ env.PKG }}
+        run: pyinstaller --noconfirm --windowed --name MarkItDownGUI --icon packaging/icon.icns --collect-all markitdown --collect-all magika --collect-all onnxruntime --copy-metadata markitdown --copy-metadata magika packaging/launcher.py
+
+      - name: Build installer (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ${{ env.PKG }}
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "ISCC.exe" }
+          & $iscc "/DMyAppVersion=$env:VERSION" "packaging\windows\installer.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build DMG (macOS)
+        if: runner.os == 'macOS'
+        working-directory: ${{ env.PKG }}
+        run: |
+          codesign --force --deep --sign - dist/MarkItDownGUI.app
+          hdiutil create -volname "MarkItDown GUI" -srcfolder dist/MarkItDownGUI.app -ov -format UDZO "dist/MarkItDownGUI-${VERSION}-$(uname -m).dmg"
+
+      - name: Build AppImage (Linux)
+        if: runner.os == 'Linux'
+        working-directory: ${{ env.PKG }}
+        run: |
+          mkdir -p AppDir
+          cp -r dist/MarkItDownGUI/. AppDir/
+          cp packaging/linux/AppRun AppDir/AppRun
+          cp packaging/linux/markitdown-gui.desktop AppDir/markitdown-gui.desktop
+          cp packaging/icon.png AppDir/markitdown-gui.png
+          curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool AppDir "dist/MarkItDownGUI-${VERSION}-x86_64.AppImage"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MarkItDownGUI-${{ matrix.platform }}-${{ strategy.job-index }}
+          path: |
+            packages/markitdown-gui/dist-installer/*.exe
+            packages/markitdown-gui/dist/*.dmg
+            packages/markitdown-gui/dist/*.AppImage
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" artifacts/* --title "MarkItDown GUI $GITHUB_REF_NAME" --generate-notes
