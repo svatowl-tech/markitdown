@@ -22,7 +22,8 @@ pyinstaller --noconfirm --windowed --name MarkItDownGUI \
   --copy-metadata markitdown --copy-metadata magika packaging/launcher.py
 ```
 CI (`.github/workflows/gui-build.yml`) builds: Windows installer (Inno Setup), macOS `.dmg` (arm64 + x64),
-Linux `.AppImage`. Tag `v*` publishes them to a GitHub Release.
+Linux `.AppImage`. Tag `gui-v*` (e.g. `gui-v0.1.0`; the plain `v*` tags belong to upstream)
+publishes them to a GitHub Release.
 
 Installers are unsigned: on macOS use right-click → Open the first time, on Windows SmartScreen → "More info → Run anyway".
 
