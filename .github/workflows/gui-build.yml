@@ -168,5 +168,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          ls -la artifacts
-          gh release create "$GITHUB_REF_NAME" artifacts/* --title "MarkItDown GUI $GITHUB_REF_NAME" --generate-notes
+          mkdir -p release-files
+          find artifacts -type f -exec cp {} release-files/ \;
+          ls -la release-files
+          gh release create "$GITHUB_REF_NAME" release-files/* --title "MarkItDown GUI $GITHUB_REF_NAME" --generate-notes
