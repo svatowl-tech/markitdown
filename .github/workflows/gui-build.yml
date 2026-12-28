@@ -41,9 +41,9 @@ jobs:
             platform: windows
           - os: ubuntu-22.04
             platform: linux
-          - os: macos-14
+          - os: macos-latest
             platform: macos
-          - os: macos-15-intel
+          - os: macos-26-intel
             platform: macos
     runs-on: ${{ matrix.os }}
     steps:
@@ -115,6 +115,7 @@ jobs:
           mkdir -p AppDir
           cp -r dist/MarkItDownGUI/. AppDir/
           cp packaging/linux/AppRun AppDir/AppRun
+          chmod +x AppDir/AppRun
           cp packaging/linux/markitdown-gui.desktop AppDir/markitdown-gui.desktop
           cp packaging/icon.png AppDir/markitdown-gui.png
           curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage

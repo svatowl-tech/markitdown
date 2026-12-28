@@ -4,5 +4,5 @@ Name=MarkItDown GUI
 Comment=Convert documents to Markdown (batch)
 Exec=MarkItDownGUI
 Icon=markitdown-gui
-Categories=Office;Utility;
+Categories=Office;
 Terminal=false
