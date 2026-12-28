@@ -17,6 +17,8 @@ env:
   PYTHONUTF8: "1"
   PYTHONIOENCODING: utf-8
   PKG: packages/markitdown-gui
+  INSTALL: pip install "./packages/markitdown[pdf,docx,pptx,xlsx,xls,outlook,audio-transcription]" "./packages/markitdown-gui[build]"
+  PYINSTALLER: pyinstaller --noconfirm --windowed --name MarkItDownGUI --collect-all markitdown --collect-all magika --collect-all onnxruntime --copy-metadata markitdown --copy-metadata magika packaging/launcher.py
 
 jobs:
   test:
@@ -41,10 +43,6 @@ jobs:
             platform: windows
           - os: ubuntu-22.04
             platform: linux
-          # Intel dmg; Apple Silicon runs it via Rosetta. macos-latest (arm64) runners are
-          # frequently never allocated, and a cancelled matrix job fails the whole run.
-          - os: macos-26-intel
-            platform: macos
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,33 +61,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tk
 
       - name: Install packages
-        run: pip install "./packages/markitdown[pdf,docx,pptx,xlsx,xls,outlook,audio-transcription]" "./packages/markitdown-gui[build]"
+        run: ${{ env.INSTALL }}
 
-      - name: Build icon (macOS)
-        if: runner.os == 'macOS'
+      - name: PyInstaller
         working-directory: ${{ env.PKG }}
         run: |
-          mkdir -p icon.iconset
-          for s in 16 32 128 256 512; do
-            sips -z $s $s packaging/icon.png --out icon.iconset/icon_${s}x${s}.png >/dev/null
-            sips -z $((s*2)) $((s*2)) packaging/icon.png --out icon.iconset/icon_${s}x${s}@2x.png >/dev/null
-          done
-          iconutil -c icns icon.iconset -o packaging/icon.icns
-
-      - name: PyInstaller (Windows)
-        if: runner.os == 'Windows'
-        working-directory: ${{ env.PKG }}
-        run: pyinstaller --noconfirm --windowed --name MarkItDownGUI --icon packaging/icon.ico --collect-all markitdown --collect-all magika --collect-all onnxruntime --copy-metadata markitdown --copy-metadata magika packaging/launcher.py
-
-      - name: PyInstaller (Linux)
-        if: runner.os == 'Linux'
-        working-directory: ${{ env.PKG }}
-        run: pyinstaller --noconfirm --windowed --name MarkItDownGUI --collect-all markitdown --collect-all magika --collect-all onnxruntime --copy-metadata markitdown --copy-metadata magika packaging/launcher.py
-
-      - name: PyInstaller (macOS)
-        if: runner.os == 'macOS'
-        working-directory: ${{ env.PKG }}
-        run: pyinstaller --noconfirm --windowed --name MarkItDownGUI --icon packaging/icon.icns --collect-all markitdown --collect-all magika --collect-all onnxruntime --copy-metadata markitdown --copy-metadata magika packaging/launcher.py
+          if [ "$RUNNER_OS" = "Windows" ]; then ICON="--icon packaging/icon.ico"; fi
+          ${{ env.PYINSTALLER }} $ICON
 
       - name: Build installer (Windows)
         if: runner.os == 'Windows'
@@ -100,13 +78,6 @@ jobs:
           if (-not (Test-Path $iscc)) { $iscc = "ISCC.exe" }
           & $iscc "/DMyAppVersion=$env:VERSION" "packaging\windows\installer.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Build DMG (macOS)
-        if: runner.os == 'macOS'
-        working-directory: ${{ env.PKG }}
-        run: |
-          codesign --force --deep --sign - dist/MarkItDownGUI.app
-          hdiutil create -volname "MarkItDown GUI" -srcfolder dist/MarkItDownGUI.app -ov -format UDZO "dist/MarkItDownGUI-${VERSION}-$(uname -m).dmg"
 
       - name: Build AppImage (Linux)
         if: runner.os == 'Linux'
@@ -124,16 +95,62 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MarkItDownGUI-${{ matrix.platform }}-${{ strategy.job-index }}
+          name: MarkItDownGUI-${{ matrix.platform }}
           path: |
             packages/markitdown-gui/dist-installer/*.exe
-            packages/markitdown-gui/dist/*.dmg
             packages/markitdown-gui/dist/*.AppImage
           if-no-files-found: error
 
+  # Separate from `build` and non-blocking: GitHub's macOS Intel runners are often never
+  # allocated (job cancelled after 15 min), and that must not block the release.
+  build-macos:
+    needs: test
+    runs-on: macos-26-intel
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Resolve version
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then VERSION="${GITHUB_REF_NAME#gui-v}"; else VERSION="0.1.0-dev"; fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Install packages
+        run: ${{ env.INSTALL }}
+
+      - name: Build icon
+        working-directory: ${{ env.PKG }}
+        run: |
+          mkdir -p icon.iconset
+          for s in 16 32 128 256 512; do
+            sips -z $s $s packaging/icon.png --out icon.iconset/icon_${s}x${s}.png >/dev/null
+            sips -z $((s*2)) $((s*2)) packaging/icon.png --out icon.iconset/icon_${s}x${s}@2x.png >/dev/null
+          done
+          iconutil -c icns icon.iconset -o packaging/icon.icns
+
+      - name: PyInstaller
+        working-directory: ${{ env.PKG }}
+        run: ${{ env.PYINSTALLER }} --icon packaging/icon.icns
+
+      - name: Build DMG
+        working-directory: ${{ env.PKG }}
+        run: |
+          codesign --force --deep --sign - dist/MarkItDownGUI.app
+          hdiutil create -volname "MarkItDown GUI" -srcfolder dist/MarkItDownGUI.app -ov -format UDZO "dist/MarkItDownGUI-${VERSION}-$(uname -m).dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MarkItDownGUI-macos
+          path: packages/markitdown-gui/dist/*.dmg
+          if-no-files-found: error
+
   release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/gui-v')
+    needs: [build, build-macos]
+    if: always() && startsWith(github.ref, 'refs/tags/gui-v') && needs.build.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -146,4 +163,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" artifacts/* --title "MarkItDown GUI $GITHUB_REF_NAME" --generate-notes
+        run: |
+          ls -la artifacts
+          gh release create "$GITHUB_REF_NAME" artifacts/* --title "MarkItDown GUI $GITHUB_REF_NAME" --generate-notes
