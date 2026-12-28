@@ -63,11 +63,15 @@ jobs:
       - name: Install packages
         run: ${{ env.INSTALL }}
 
-      - name: PyInstaller
+      - name: PyInstaller (Windows)
+        if: runner.os == 'Windows'
         working-directory: ${{ env.PKG }}
-        run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then ICON="--icon packaging/icon.ico"; fi
-          ${{ env.PYINSTALLER }} $ICON
+        run: ${{ env.PYINSTALLER }} --icon packaging/icon.ico
+
+      - name: PyInstaller (Linux)
+        if: runner.os == 'Linux'
+        working-directory: ${{ env.PKG }}
+        run: ${{ env.PYINSTALLER }}
 
       - name: Build installer (Windows)
         if: runner.os == 'Windows'
